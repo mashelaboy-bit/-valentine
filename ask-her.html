@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Will you be my Valentine?</title>
+<style>
+  :root{
+    --bg:#0b1020; --card:#0f1724; --accent:#ff4d6d; --yes:#00c176; --no:#ff5c7a; --text:#eef2f7;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;color:var(--text);background:radial-gradient(ellipse at top,#071024 0%, #071226 60%, #05060b 100%);display:flex;align-items:center;justify-content:center}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:14px;padding:34px;width:320px;max-width:94vw;text-align:center;box-shadow:0 6px 30px rgba(2,8,23,0.6)}
+  h1{margin:0 0 8px;font-size:20px}
+  p{margin:0 0 20px;color:rgba(255,255,255,0.85)}
+  .buttons{display:flex;gap:12px;justify-content:center}
+  button{cursor:pointer;border:0;padding:12px 18px;border-radius:10px;font-weight:600;color:white;min-width:110px}
+  button:active{transform:translateY(1px)}
+  #yes{background:linear-gradient(180deg,var(--yes),#0aa05d);box-shadow:0 8px 20px rgba(0,192,118,0.18)}
+  #no{background:linear-gradient(180deg,var(--no),#ff3b63);box-shadow:0 8px 20px rgba(255,92,122,0.18)}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:6vh;background:#111827;color:white;padding:10px 14px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .25s, transform .25s;}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(-6px);pointer-events:auto}
+  .celebrate{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:40;pointer-events:none}
+  .message{background:rgba(0,0,0,0.5);padding:18px 22px;border-radius:14px;text-align:center;backdrop-filter: blur(4px);color:white;box-shadow:0 8px 30px rgba(0,0,0,0.6);transform:scale(.9);opacity:0;transition:opacity .3s, transform .45s}
+  .message.show{pointer-events:auto;transform:scale(1);opacity:1}
+  .message h2{margin:0 0 6px}
+  canvas{position:fixed;inset:0;pointer-events:none;z-index:30}
+  @media (prefers-reduced-motion: reduce){
+    .message,.toast,button{transition:none}
+  }
+</style>
+</head>
+<body>
+  <div class="card" role="main" aria-labelledby="ask-title">
+    <h1 id="ask-title">Will you be my Valentine? 💖</h1>
+    <p>I've been wanting to tell you this — choose one!</p>
+    <div class="buttons" role="group" aria-label="Answer choices">
+      <button id="yes" aria-label="Yes button">Yes 😊</button>
+      <button id="no" aria-label="No button">No 😅</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div class="celebrate" id="celebrate" aria-hidden="true">
+    <div class="message" id="message">
+      <h2>She said YES! 🎉</h2>
+      <p>That's wonderful — congrats! 💕</p>
+    </div>
+  </div>
+
+  <canvas id="fireworks"></canvas>
+
+<script>
+/* --- Basic UI behavior --- */
+const yesBtn = document.getElementById('yes');
+const noBtn = document.getElementById('no');
+const toast = document.getElementById('toast');
+const celebrate = document.getElementById('celebrate');
+const message = document.getElementById('message');
+
+function showToast(text, ms=1800){
+  toast.textContent = text;
+  toast.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=> toast.classList.remove('show'), ms);
+}
+
+/* No button: doesn't move. Shows message when clicked. */
+noBtn.addEventListener('click', (e)=>{
+  e.preventDefault();
+  showToast('I dare you to click it!');
+  // tiny pulse/shake for fun
+  noBtn.animate([{transform:'translateY(0)'},{transform:'translateY(-6px)'},{transform:'translateY(0)'}], {duration:420, easing:'ease-out'});
+});
+
+/* Yes button: trigger fireworks and celebration overlay */
+yesBtn.addEventListener('click', async()=>{
+  // disable buttons
+  yesBtn.disabled = true;
+  noBtn.disabled = true;
+  // show overlay text
+  celebrate.setAttribute('aria-hidden','false');
+  message.classList.add('show');
+  // run fireworks for ~4s
+  startFireworks(4000);
+  // auto-hide after a while
+  setTimeout(()=>{
+    message.classList.remove('show');
+    celebrate.setAttribute('aria-hidden','true');
+    yesBtn.disabled = false;
+    noBtn.disabled = false;
+  }, 4200);
+});
+
+/* keyboard access */
+yesBtn.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' || e.key === ' ') yesBtn.click(); });
+noBtn.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' || e.key === ' ') noBtn.click(); });
+
+
+/* --- Fireworks (simple canvas particle system) --- */
+const canvas = document.getElementById('fireworks');
+const ctx = canvas.getContext('2d');
+let W, H, particles = [], animId;
+
+function resize(){
+  W = canvas.width = innerWidth;
+  H = canvas.height = innerHeight;
+}
+addEventListener('resize', resize);
+resize();
+
+function random(min,max){ return Math.random()*(max-min)+min; }
+function hue(){ return Math.floor(random(0,360)); }
+
+class Particle {
+  constructor(x,y,colorCount){
+    this.x = x; this.y = y;
+    const speed = random(2,8);
+    const angle = random(0, Math.PI*2);
+    this.vx = Math.cos(angle)*speed;
+    this.vy = Math.sin(angle)*speed;
+    this.life = random(50,120);
+    this.ttl = this.life;
+    this.size = random(1,3.6);
+    this.h = colorCount;
+    this.alpha = 1;
+  }
+  update(){
+    this.vy += 0.08; // gravity
+    this.vx *= 0.99;
+    this.vy *= 0.99;
+    this.x += this.vx;
+    this.y += this.vy;
+    this.life--;
+    this.alpha = Math.max(0, this.life/this.ttl);
+  }
+  draw(ctx){
+    ctx.save();
+    ctx.globalAlpha = this.alpha;
+    ctx.fillStyle = `hsl(${this.h} 95% 60%)`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function burst(x,y,count=80){
+  const col = hue();
+  for(let i=0;i<count;i++) particles.push(new Particle(x,y,col));
+}
+
+function animate(){
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = 'rgba(5,6,11,0.25)';
+  ctx.fillRect(0,0,W,H);
+  ctx.globalCompositeOperation = 'lighter';
+  for(let i = particles.length-1;i>=0;i--){
+    const p = particles[i];
+    p.update();
+    if(p.life<=0){ particles.splice(i,1); continue; }
+    p.draw(ctx);
+  }
+  animId = requestAnimationFrame(animate);
+}
+
+/* main entry: start fireworks for duration ms centered near top of card */
+function startFireworks(duration=3000){
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // launch repeated bursts around center of viewport
+  const start = performance.now();
+  const cx = innerWidth/2, cy = innerHeight/2.6;
+  const interval = setInterval(()=> {
+    // random spread around center
+    const x = cx + random(-120,120);
+    const y = cy + random(-40,80);
+    burst(x,y, 60 + Math.floor(random(-10,50)));
+  }, 220);
+
+  if(!animId) animate();
+
+  setTimeout(()=> {
+    clearInterval(interval);
+    // let remaining particles fade, stop animation when none left
+    const wait = setInterval(()=>{
+      if(particles.length===0){
+        cancelAnimationFrame(animId); animId = null;
+        clearInterval(wait);
+        // fill a tiny fade to leave screen clean
+        ctx.clearRect(0,0,W,H);
+      }
+    }, 200);
+  }, duration);
+}
+
+/* Ensure canvas covers device pixel ratio for crispness */
+function DPR(){
+  const d = devicePixelRatio || 1;
+  canvas.style.width = innerWidth+'px';
+  canvas.style.height = innerHeight+'px';
+  canvas.width = innerWidth * d;
+  canvas.height = innerHeight * d;
+  ctx.scale(d,d);
+}
+addEventListener('resize', ()=>{
+  DPR(); resize();
+});
+DPR();
+
+</script>
+</body>
+</html>
